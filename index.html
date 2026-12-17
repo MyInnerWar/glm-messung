@@ -97,7 +97,7 @@ footer { color: var(--muted); font-size: 13px; text-align: center; }
     </div>
     <div class="row" id="testrow" hidden>
       <button id="t-sync" type="button">Übertragung neu einschalten</button>
-      <button id="t-trig" type="button">Test: Messung vom Handy auslösen</button>
+      <button class="primary" id="t-trig" type="button">Messung vom Handy auslösen</button>
     </div>
     <p class="msg" id="conn-msg">Bluetooth am GLM einschalten, dann hier verbinden. Jede Messung am Gerät erscheint automatisch unten.</p>
     <details id="help">
@@ -157,6 +157,11 @@ footer { color: var(--muted); font-size: 13px; text-align: center; }
     <label for="corr" class="msg">Korrektur je Messwert in Millimetern (z. B. 105 oder -105), falls der übertragene Wert vom Display abweicht</label>
     <input type="text" id="corr" inputmode="numeric" placeholder="0" autocomplete="off">
     <label class="toggle"><input type="checkbox" id="dedupe" checked> Gleichen Wert innerhalb von 2 Sekunden nur einmal übernehmen</label>
+    <label for="edge" class="msg">Bezugskante beim Auslösen vom Handy</label>
+    <select id="edge" style="font: inherit; height: 44px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); padding: 0 10px;">
+      <option value="hinten">Hinterkante des Geräts (+106 mm)</option>
+      <option value="vorne">Vorderkante (Laseraustritt)</option>
+    </select>
   </details>
 
   <details>
@@ -182,12 +187,13 @@ footer { color: var(--muted); font-size: 13px; text-align: center; }
   const fmt2 = (n) => n.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const X = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
 
-  let st = { values: [], corr: 0, dedupe: true };
+  const EDGE = { hinten: 0.106, vorne: 0 };
+  let st = { values: [], corr: 0, dedupe: true, edge: 'hinten' };
   try { const raw = JSON.parse(localStorage.getItem(KEY) || 'null'); if (raw && Array.isArray(raw.values)) st = Object.assign(st, raw); } catch (e) {}
   st.values = st.values.filter((v) => v && typeof v.v === 'number' && isFinite(v.v));
   function save() { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (e) {} }
 
-  let wchr = null;
+  let wchr = null, trigAt = 0, laserOnAt = 0, known = null;
   async function writeTo(c, bytes) {
     if (!c) { log('Kein beschreibbarer Kanal'); return; }
     try {
@@ -284,6 +290,26 @@ footer { color: var(--muted); font-size: 13px; text-align: center; }
         break;
       }
     }
+    if (got === null && trigAt && Date.now() - trigAt < 8000 && u8.length >= 6 && u8[0] === 0x00 && u8[1] === 0x04) {
+      const raw = dv.getUint32(2, true), front = raw * 0.00005, now = Date.now();
+      const laserWasOn = laserOnAt && now - laserOnAt < 20000;
+      const repeat = known === null || Math.abs(front - known) < 0.0006;
+      trigAt = 0;
+      if (!laserWasOn && repeat) {
+        laserOnAt = now; known = front;
+        note += ' → Laser eingeschaltet (letzter Wert ' + fmt3(front) + ' m)';
+        $('t-trig').textContent = 'Jetzt messen';
+        $('conn-msg').textContent = 'Laser ist an. Zielen und „Jetzt messen“ tippen.'; $('conn-msg').classList.remove('err');
+        clearTimeout(laserTimer); laserTimer = setTimeout(laserOff, 20000);
+        log(src + hex(u8) + note); return;
+      }
+      laserOff(); known = front;
+      const m = front + (EDGE[st.edge] || 0);
+      note += ' → gemessen ' + fmt3(front) + ' m ab Vorderkante, übernommen ' + fmt3(m) + ' m';
+      $('conn-msg').textContent = 'Messen am Gerät oder „Messung vom Handy auslösen“ (erstes Tippen schaltet den Laser ein, zweites misst).';
+      if (front > 0) addValue(m, 'handy');
+      log(src + hex(u8) + note); return;
+    }
     if (got === null) {
       for (let i = 0; i + 6 <= u8.length; i++) {
         if (u8[i] === 0x00 && u8[i + 1] === 0x04) { const raw = dv.getUint32(i + 2, true); note += ' · möglich: ' + fmt3(raw * 0.00005) + ' m (Ganzzahl ab Byte ' + (i + 2) + ')'; break; }
@@ -298,9 +324,12 @@ footer { color: var(--muted); font-size: 13px; text-align: center; }
       const now = Date.now(), r = Math.round(got * 10000);
       if (st.dedupe && lastAccepted.v === r && now - lastAccepted.t < 2000) note += ' (doppelt, ignoriert)';
       else { lastAccepted = { v: r, t: now }; addValue(got, 'glm'); }
+      known = got; laserOff();
     }
     log(src + hex(u8) + note);
   }
+  let laserTimer = null;
+  function laserOff() { laserOnAt = 0; clearTimeout(laserTimer); $('t-trig').textContent = 'Messung vom Handy auslösen'; }
   async function wakeLock() {
     try { if ('wakeLock' in navigator && document.visibilityState === 'visible') wake = await navigator.wakeLock.request('screen'); } catch (e) {}
   }
@@ -351,7 +380,8 @@ footer { color: var(--muted); font-size: 13px; text-align: center; }
       if (chr) await writeTo(chr, SYNC);
       $('testrow').hidden = false;
       log('Verbunden (' + mode + '), Übertragung eingeschaltet');
-      setState('Verbunden mit ' + (device.name || 'GLM'), 'on', 'Messen am Gerät: Jeder Wert erscheint hier automatisch. Kommt nichts an, „Übertragung neu einschalten“ tippen.');
+      setState('Verbunden mit ' + (device.name || 'GLM'), 'on', 'Messen am Gerät oder „Messung vom Handy auslösen“ (erstes Tippen schaltet den Laser ein, zweites misst). Kommt nichts an, „Übertragung neu einschalten“ tippen.');
+      known = null; laserOff();
       wakeLock();
     } catch (e) {
       const name = e && e.name, text = e && e.message ? e.message : String(e);
@@ -367,7 +397,9 @@ footer { color: var(--muted); font-size: 13px; text-align: center; }
   $('connect').addEventListener('click', () => connect(false));
   $('connect-all').addEventListener('click', () => connect(true));
   $('t-sync').addEventListener('click', () => writeTo(chr || wchr, SYNC));
-  $('t-trig').addEventListener('click', () => writeTo(chr || wchr, TRIGGER));
+  $('t-trig').addEventListener('click', () => { trigAt = Date.now(); writeTo(chr || wchr, TRIGGER); });
+  $('edge').value = EDGE.hasOwnProperty(st.edge) ? st.edge : 'hinten';
+  $('edge').addEventListener('change', () => { st.edge = $('edge').value; save(); });
   $('disconnect').addEventListener('click', () => { if (device && device.gatt.connected) device.gatt.disconnect(); });
   document.addEventListener('visibilitychange', () => { if (chr && document.visibilityState === 'visible') wakeLock(); });
 
