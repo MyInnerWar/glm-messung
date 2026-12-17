@@ -96,8 +96,8 @@ footer { color: var(--muted); font-size: 13px; text-align: center; }
       <button id="connect-all" type="button">GLM nicht in der Liste?</button>
     </div>
     <div class="row" id="testrow" hidden>
-      <button id="t-sync" type="button">Test: Übertragung einschalten</button>
-      <button id="t-trig" type="button">Test: Messung auslösen</button>
+      <button id="t-sync" type="button">Übertragung neu einschalten</button>
+      <button id="t-trig" type="button">Test: Messung vom Handy auslösen</button>
     </div>
     <p class="msg" id="conn-msg">Bluetooth am GLM einschalten, dann hier verbinden. Jede Messung am Gerät erscheint automatisch unten.</p>
     <details id="help">
@@ -347,14 +347,11 @@ footer { color: var(--muted); font-size: 13px; text-align: center; }
         chr.addEventListener('characteristicvaluechanged', onData);
         try { await chr.startNotifications(); } catch (e) { log('Empfang nicht möglich: ' + e.message); }
       }
-      if (mode === 'neu' && chr) { await writeTo(chr, SYNC); }
-      $('testrow').hidden = mode === 'neu';
-      if (mode === 'neu') {
-        log('Verbunden, Übertragung eingeschaltet: ' + hex(SYNC));
-        setState('Verbunden mit ' + (device.name || 'GLM'), 'on', 'Messen am Gerät: Jeder Wert erscheint hier automatisch.');
-      } else {
-        setState('Verbunden (Testmodus)', 'on', 'Älteres Bosch-Protokoll. Bitte: 1. am GLM messen, 2. „Test: Übertragung einschalten“ tippen und erneut messen, 3. „Test: Messung auslösen“ tippen. Danach das Protokoll kopieren und an Claude schicken, zusammen mit den Werten auf dem Display.');
-      }
+      if (mode === 'alt') chr = wchr || chr;
+      if (chr) await writeTo(chr, SYNC);
+      $('testrow').hidden = false;
+      log('Verbunden (' + mode + '), Übertragung eingeschaltet');
+      setState('Verbunden mit ' + (device.name || 'GLM'), 'on', 'Messen am Gerät: Jeder Wert erscheint hier automatisch. Kommt nichts an, „Übertragung neu einschalten“ tippen.');
       wakeLock();
     } catch (e) {
       const name = e && e.name, text = e && e.message ? e.message : String(e);
@@ -369,8 +366,8 @@ footer { color: var(--muted); font-size: 13px; text-align: center; }
   }
   $('connect').addEventListener('click', () => connect(false));
   $('connect-all').addEventListener('click', () => connect(true));
-  $('t-sync').addEventListener('click', () => writeTo(wchr, SYNC));
-  $('t-trig').addEventListener('click', () => writeTo(wchr, TRIGGER));
+  $('t-sync').addEventListener('click', () => writeTo(chr || wchr, SYNC));
+  $('t-trig').addEventListener('click', () => writeTo(chr || wchr, TRIGGER));
   $('disconnect').addEventListener('click', () => { if (device && device.gatt.connected) device.gatt.disconnect(); });
   document.addEventListener('visibilitychange', () => { if (chr && document.visibilityState === 'visible') wakeLock(); });
 
