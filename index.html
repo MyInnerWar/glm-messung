@@ -93,8 +93,20 @@ footer { color: var(--muted); font-size: 13px; text-align: center; }
     <div class="row">
       <button class="primary" id="connect" type="button">GLM verbinden</button>
       <button id="disconnect" type="button" hidden>Trennen</button>
+      <button id="connect-all" type="button">GLM nicht in der Liste?</button>
     </div>
     <p class="msg" id="conn-msg">Bluetooth am GLM einschalten, dann hier verbinden. Jede Messung am Gerät erscheint automatisch unten.</p>
+    <details id="help">
+      <summary>Verbindung klappt nicht?</summary>
+      <ol class="steps">
+        <li>MeasureOn-App ganz beenden (Android: App-Info → „Beenden erzwingen“). Das GLM nimmt nur eine Verbindung gleichzeitig an.</li>
+        <li>GLM aus- und wieder einschalten, Bluetooth am GLM aktivieren (Bluetooth-Symbol im Display).</li>
+        <li>Android: Bluetooth und Standort einschalten. Chrome braucht die Berechtigung „Geräte in der Nähe“ (Einstellungen → Apps → Chrome → Berechtigungen).</li>
+        <li>Seite in Chrome öffnen, nicht in einer anderen App oder im Samsung-Browser.</li>
+        <li>Erscheint das GLM nicht in der Auswahl, „GLM nicht in der Liste?“ tippen: Dann zeigt Chrome alle Bluetooth-Geräte in der Nähe.</li>
+      </ol>
+      <p class="msg" id="diag"></p>
+    </details>
   </section>
 
   <section class="card" aria-label="Letzter Messwert">
@@ -234,14 +246,14 @@ footer { color: var(--muted); font-size: 13px; text-align: center; }
     $('dot').className = 'dot' + (kind ? ' ' + kind : '');
     if (msg !== undefined) { $('conn-msg').textContent = msg; $('conn-msg').classList.toggle('err', !!isErr); }
     const on = kind === 'on';
-    $('connect').hidden = on; $('disconnect').hidden = !on;
+    $('connect').hidden = on; $('disconnect').hidden = !on; $('connect-all').hidden = on;
     $('connect').textContent = device ? 'Erneut verbinden' : 'GLM verbinden';
   }
   function hex(u8) { return Array.from(u8, (b) => b.toString(16).padStart(2, '0').toUpperCase()).join(' '); }
   function log(line) {
     const t = new Date().toLocaleTimeString('de-DE');
     logLines.unshift(t + '  ' + line);
-    logLines = logLines.slice(0, 40);
+    logLines = logLines.slice(0, 60);
     $('log').textContent = logLines.join('\n');
   }
   function onData(ev) {
@@ -261,14 +273,18 @@ footer { color: var(--muted); font-size: 13px; text-align: center; }
   async function wakeLock() {
     try { if ('wakeLock' in navigator && document.visibilityState === 'visible') wake = await navigator.wakeLock.request('screen'); } catch (e) {}
   }
-  async function connect() {
+  async function connect(all) {
+    all = all === true;
     if (!navigator.bluetooth) {
       setState('Nicht verfügbar', '', 'Dieser Browser kann kein Bluetooth. Öffne die Seite in Chrome auf Android und achte darauf, dass Bluetooth und Standort eingeschaltet sind.', true);
       return;
     }
     try {
-      if (!device) {
-        device = await navigator.bluetooth.requestDevice({ filters: [{ services: [SVC] }, { namePrefix: 'GLM' }], optionalServices: [SVC] });
+      if (!device || all) {
+        const opts = all ? { acceptAllDevices: true, optionalServices: [SVC] } : { filters: [{ services: [SVC] }, { namePrefix: 'GLM' }, { namePrefix: 'Bosch' }], optionalServices: [SVC] };
+        log('Suche ' + (all ? 'alle Geräte' : 'GLM-Geräte') + ' …');
+        device = await navigator.bluetooth.requestDevice(opts);
+        log('Gewählt: ' + (device.name || '(ohne Namen)') + ' · ' + device.id);
         device.addEventListener('gattserverdisconnected', () => {
           chr = null;
           setState('Verbindung getrennt', '', 'Das GLM ist ausgeschaltet oder außer Reichweite. Gerät einschalten und erneut verbinden.');
@@ -276,8 +292,19 @@ footer { color: var(--muted); font-size: 13px; text-align: center; }
       }
       setState('Verbinde mit ' + (device.name || 'GLM') + ' …', 'wait', '');
       const server = await device.gatt.connect();
-      const svc = await server.getPrimaryService(SVC);
+      log('GATT verbunden');
+      let svc;
+      try { svc = await server.getPrimaryService(SVC); }
+      catch (e) {
+        log('Bosch-Dienst nicht gefunden: ' + (e && e.message));
+        try { const list = await server.getPrimaryServices(); log('Dienste des Geräts: ' + list.map((x) => x.uuid).join(', ')); } catch (e2) {}
+        device.gatt.disconnect(); device = null;
+        setState('Falsches Gerät?', '', 'Das gewählte Gerät bietet die Bosch-Messdaten nicht an. Bitte das GLM auswählen. Ist es nicht dabei: MeasureOn beenden und das GLM neu starten.', true);
+        return;
+      }
+      log('Bosch-Dienst gefunden');
       chr = await svc.getCharacteristic(CHR);
+      log('Messwert-Kanal gefunden, Eigenschaften: ' + Object.keys(chr.properties).filter((k) => chr.properties[k] === true).join(', '));
       chr.addEventListener('characteristicvaluechanged', onData);
       await chr.startNotifications();
       if (chr.properties.writeWithoutResponse && chr.writeValueWithoutResponse) await chr.writeValueWithoutResponse(SYNC);
@@ -286,13 +313,18 @@ footer { color: var(--muted); font-size: 13px; text-align: center; }
       setState('Verbunden mit ' + (device.name || 'GLM'), 'on', 'Messen am Gerät: Jeder Wert erscheint hier automatisch.');
       wakeLock();
     } catch (e) {
-      const name = e && e.name;
-      if (name === 'NotFoundError') setState('Nicht verbunden', '', 'Kein Gerät ausgewählt. Bluetooth am GLM einschalten und erneut versuchen.');
-      else setState('Verbindung fehlgeschlagen', '', 'Verbindung fehlgeschlagen (' + (e && e.message ? e.message : name || 'unbekannt') + '). GLM aus- und einschalten und erneut versuchen.', true);
-      log('Fehler: ' + (e && e.message ? e.message : String(e)));
+      const name = e && e.name, text = e && e.message ? e.message : String(e);
+      log('Fehler ' + (name || '') + ': ' + text);
+      if (name === 'NotFoundError' && /cancel/i.test(text)) setState('Nicht verbunden', '', 'Auswahl abgebrochen. Erscheint das GLM nicht in der Liste, „GLM nicht in der Liste?“ tippen.');
+      else if (name === 'NotFoundError') setState('Nicht verbunden', '', 'Kein Gerät gefunden (' + text + '). Bluetooth, Standort und die Chrome-Berechtigung „Geräte in der Nähe“ prüfen; siehe „Verbindung klappt nicht?“.', true);
+      else if (name === 'NetworkError') { device = null; setState('Verbindung abgelehnt', '', 'Das GLM hat die Verbindung abgelehnt (' + text + '). Meist ist die MeasureOn-App noch verbunden: App beenden, GLM aus- und einschalten, erneut verbinden.', true); }
+      else if (name === 'SecurityError') setState('Nicht erlaubt', '', 'Chrome erlaubt Bluetooth hier nicht (' + text + '). Seite über https://myinnerwar.github.io/… in Chrome öffnen.', true);
+      else setState('Verbindung fehlgeschlagen', '', 'Verbindung fehlgeschlagen (' + (name ? name + ': ' : '') + text + '). GLM aus- und einschalten und erneut versuchen.', true);
+      $('help').open = true;
     }
   }
-  $('connect').addEventListener('click', connect);
+  $('connect').addEventListener('click', () => connect(false));
+  $('connect-all').addEventListener('click', () => connect(true));
   $('disconnect').addEventListener('click', () => { if (device && device.gatt.connected) device.gatt.disconnect(); });
   document.addEventListener('visibilitychange', () => { if (chr && document.visibilityState === 'visible') wakeLock(); });
 
@@ -352,6 +384,12 @@ footer { color: var(--muted); font-size: 13px; text-align: center; }
     $('conn-msg').textContent = 'Dieser Browser kann kein Bluetooth. Öffne die Seite in Chrome auf Android. Werte von Hand eingeben geht trotzdem.';
     $('conn-msg').classList.add('err');
   }
+  (async () => {
+    const parts = ['Bluetooth im Browser: ' + (navigator.bluetooth ? 'ja' : 'nein'), 'Sichere Verbindung: ' + (window.isSecureContext ? 'ja' : 'nein')];
+    try { if (navigator.bluetooth && navigator.bluetooth.getAvailability) parts.push('Bluetooth-Adapter: ' + ((await navigator.bluetooth.getAvailability()) ? 'an' : 'aus oder nicht erlaubt')); } catch (e) {}
+    $('diag').textContent = 'Prüfung: ' + parts.join(' · ');
+    log(parts.join(' · ') + ' · ' + navigator.userAgent);
+  })();
   if (st.values.length) showLast(st.values[st.values.length - 1].v);
   render();
 
