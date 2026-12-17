@@ -95,6 +95,10 @@ footer { color: var(--muted); font-size: 13px; text-align: center; }
       <button id="disconnect" type="button" hidden>Trennen</button>
       <button id="connect-all" type="button">GLM nicht in der Liste?</button>
     </div>
+    <div class="row" id="testrow" hidden>
+      <button id="t-sync" type="button">Test: Übertragung einschalten</button>
+      <button id="t-trig" type="button">Test: Messung auslösen</button>
+    </div>
     <p class="msg" id="conn-msg">Bluetooth am GLM einschalten, dann hier verbinden. Jede Messung am Gerät erscheint automatisch unten.</p>
     <details id="help">
       <summary>Verbindung klappt nicht?</summary>
@@ -169,7 +173,9 @@ footer { color: var(--muted); font-size: 13px; text-align: center; }
 {
   const SVC = '02a6c0d0-0451-4000-b000-fb3210111989';
   const CHR = '02a6c0d1-0451-4000-b000-fb3210111989';
+  const SVC_OLD = '00005301-0000-0041-5253-534f46540000';
   const SYNC = new Uint8Array([0xC0, 0x55, 0x02, 0x01, 0x00, 0x1A]);
+  const TRIGGER = new Uint8Array([0xC0, 0x40, 0x00, 0xEE]);
   const KEY = 'glm-messung-v1';
   const $ = (id) => document.getElementById(id);
   const fmt3 = (n) => n.toLocaleString('de-DE', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
@@ -181,6 +187,16 @@ footer { color: var(--muted); font-size: 13px; text-align: center; }
   st.values = st.values.filter((v) => v && typeof v.v === 'number' && isFinite(v.v));
   function save() { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (e) {} }
 
+  let wchr = null;
+  async function writeTo(c, bytes) {
+    if (!c) { log('Kein beschreibbarer Kanal'); return; }
+    try {
+      if (c.properties.writeWithoutResponse && c.writeValueWithoutResponse) await c.writeValueWithoutResponse(bytes);
+      else if (c.writeValueWithResponse) await c.writeValueWithResponse(bytes);
+      else await c.writeValue(bytes);
+      log('Gesendet an ' + c.uuid.slice(4, 8) + ': ' + hex(bytes));
+    } catch (e) { log('Senden fehlgeschlagen an ' + c.uuid.slice(4, 8) + ': ' + e.message); }
+  }
   let device = null, chr = null, wake = null, lastAccepted = { v: null, t: 0 }, logLines = [];
 
   /* ---------- Darstellung ---------- */
@@ -247,6 +263,7 @@ footer { color: var(--muted); font-size: 13px; text-align: center; }
     if (msg !== undefined) { $('conn-msg').textContent = msg; $('conn-msg').classList.toggle('err', !!isErr); }
     const on = kind === 'on';
     $('connect').hidden = on; $('disconnect').hidden = !on; $('connect-all').hidden = on;
+    if (!on) $('testrow').hidden = true;
     $('connect').textContent = device ? 'Erneut verbinden' : 'GLM verbinden';
   }
   function hex(u8) { return Array.from(u8, (b) => b.toString(16).padStart(2, '0').toUpperCase()).join(' '); }
@@ -257,18 +274,32 @@ footer { color: var(--muted); font-size: 13px; text-align: center; }
     $('log').textContent = logLines.join('\n');
   }
   function onData(ev) {
-    const dv = ev.target.value, u8 = new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength);
-    let note = '';
-    if (u8.length >= 11 && u8[0] === 0xC0 && u8[1] === 0x55 && u8[2] === 0x10) {
-      const m = dv.getFloat32(7, true);
-      note = ' → ' + (isFinite(m) ? fmt3(m) + ' m' : 'kein Wert');
-      if (isFinite(m) && m > 0) {
-        const now = Date.now(), r = Math.round(m * 10000);
-        if (st.dedupe && lastAccepted.v === r && now - lastAccepted.t < 2000) note += ' (doppelt, ignoriert)';
-        else { lastAccepted = { v: r, t: now }; addValue(m, 'glm'); }
+    const dv = ev.target.value, u8 = new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength), src = ev.target.uuid ? ev.target.uuid.slice(4, 8) + ' ' : '';
+    let note = '', got = null;
+    for (let i = 0; i + 11 <= u8.length; i++) {
+      if (u8[i] === 0xC0 && u8[i + 1] === 0x55 && u8[i + 2] === 0x10) {
+        const m = dv.getFloat32(i + 7, true);
+        note += ' → ' + (isFinite(m) ? fmt3(m) + ' m' : 'kein Wert') + (i ? ' (ab Byte ' + i + ')' : '');
+        if (isFinite(m) && m > 0) got = m;
+        break;
       }
     }
-    log(hex(u8) + note);
+    if (got === null) {
+      for (let i = 0; i + 6 <= u8.length; i++) {
+        if (u8[i] === 0x00 && u8[i + 1] === 0x04) { const raw = dv.getUint32(i + 2, true); note += ' · möglich: ' + fmt3(raw * 0.00005) + ' m (Ganzzahl ab Byte ' + (i + 2) + ')'; break; }
+      }
+      if (u8.length >= 4) {
+        const cands = [];
+        for (let i = 0; i + 4 <= u8.length; i++) { const f = dv.getFloat32(i, true); if (isFinite(f) && f > 0.04 && f < 100 && Math.abs(f * 1000 - Math.round(f * 1000)) < 0.01) cands.push(fmt3(f) + '@' + i); }
+        if (cands.length) note += ' · Kommazahlen: ' + cands.slice(0, 4).join(', ');
+      }
+    }
+    if (got !== null) {
+      const now = Date.now(), r = Math.round(got * 10000);
+      if (st.dedupe && lastAccepted.v === r && now - lastAccepted.t < 2000) note += ' (doppelt, ignoriert)';
+      else { lastAccepted = { v: r, t: now }; addValue(got, 'glm'); }
+    }
+    log(src + hex(u8) + note);
   }
   async function wakeLock() {
     try { if ('wakeLock' in navigator && document.visibilityState === 'visible') wake = await navigator.wakeLock.request('screen'); } catch (e) {}
@@ -281,7 +312,7 @@ footer { color: var(--muted); font-size: 13px; text-align: center; }
     }
     try {
       if (!device || all) {
-        const opts = all ? { acceptAllDevices: true, optionalServices: [SVC] } : { filters: [{ services: [SVC] }, { namePrefix: 'GLM' }, { namePrefix: 'Bosch' }], optionalServices: [SVC] };
+        const opts = all ? { acceptAllDevices: true, optionalServices: [SVC, SVC_OLD] } : { filters: [{ services: [SVC] }, { services: [SVC_OLD] }, { namePrefix: 'GLM' }, { namePrefix: 'Bosch' }], optionalServices: [SVC, SVC_OLD] };
         log('Suche ' + (all ? 'alle Geräte' : 'GLM-Geräte') + ' …');
         device = await navigator.bluetooth.requestDevice(opts);
         log('Gewählt: ' + (device.name || '(ohne Namen)') + ' · ' + device.id);
@@ -293,24 +324,37 @@ footer { color: var(--muted); font-size: 13px; text-align: center; }
       setState('Verbinde mit ' + (device.name || 'GLM') + ' …', 'wait', '');
       const server = await device.gatt.connect();
       log('GATT verbunden');
-      let svc;
-      try { svc = await server.getPrimaryService(SVC); }
-      catch (e) {
-        log('Bosch-Dienst nicht gefunden: ' + (e && e.message));
-        try { const list = await server.getPrimaryServices(); log('Dienste des Geräts: ' + list.map((x) => x.uuid).join(', ')); } catch (e2) {}
+      let svc = null, mode = null;
+      try { svc = await server.getPrimaryService(SVC); mode = 'neu'; } catch (e) { log('Dienst 02a6c0d0 (neuere Geräte) nicht vorhanden'); }
+      if (!svc) { try { svc = await server.getPrimaryService(SVC_OLD); mode = 'alt'; } catch (e) { log('Dienst 00005301 (ältere Geräte) nicht vorhanden'); } }
+      if (!svc) {
         device.gatt.disconnect(); device = null;
-        setState('Falsches Gerät?', '', 'Das gewählte Gerät bietet die Bosch-Messdaten nicht an. Bitte das GLM auswählen. Ist es nicht dabei: MeasureOn beenden und das GLM neu starten.', true);
+        setState('Falsches Gerät?', '', 'Das gewählte Gerät bietet keinen bekannten Bosch-Messdienst an. Bitte das Protokoll kopieren und an Claude schicken.', true);
         return;
       }
-      log('Bosch-Dienst gefunden');
-      chr = await svc.getCharacteristic(CHR);
-      log('Messwert-Kanal gefunden, Eigenschaften: ' + Object.keys(chr.properties).filter((k) => chr.properties[k] === true).join(', '));
-      chr.addEventListener('characteristicvaluechanged', onData);
-      await chr.startNotifications();
-      if (chr.properties.writeWithoutResponse && chr.writeValueWithoutResponse) await chr.writeValueWithoutResponse(SYNC);
-      else await chr.writeValue(SYNC);
-      log('Verbunden, Übertragung eingeschaltet: ' + hex(SYNC));
-      setState('Verbunden mit ' + (device.name || 'GLM'), 'on', 'Messen am Gerät: Jeder Wert erscheint hier automatisch.');
+      log('Bosch-Dienst gefunden (' + mode + '): ' + svc.uuid);
+      const chars = await svc.getCharacteristics();
+      chars.forEach((c) => log('Kanal ' + c.uuid + ': ' + Object.keys(c.properties).filter((k) => c.properties[k] === true).join(', ')));
+      chr = chars.filter((c) => c.uuid === CHR)[0] || null;
+      wchr = chars.filter((c) => c.properties.write || c.properties.writeWithoutResponse)[0] || null;
+      for (const c of chars) {
+        if (!(c.properties.notify || c.properties.indicate)) continue;
+        c.addEventListener('characteristicvaluechanged', onData);
+        try { await c.startNotifications(); log('Empfang eingeschaltet: ' + c.uuid.slice(4, 8)); } catch (e) { log('Empfang nicht möglich ' + c.uuid.slice(4, 8) + ': ' + e.message); }
+      }
+      if (!chr) chr = wchr || chars[0] || null;
+      if (mode === 'neu' && chr && chr.uuid === CHR && !(chr.properties.notify || chr.properties.indicate)) {
+        chr.addEventListener('characteristicvaluechanged', onData);
+        try { await chr.startNotifications(); } catch (e) { log('Empfang nicht möglich: ' + e.message); }
+      }
+      if (mode === 'neu' && chr) { await writeTo(chr, SYNC); }
+      $('testrow').hidden = mode === 'neu';
+      if (mode === 'neu') {
+        log('Verbunden, Übertragung eingeschaltet: ' + hex(SYNC));
+        setState('Verbunden mit ' + (device.name || 'GLM'), 'on', 'Messen am Gerät: Jeder Wert erscheint hier automatisch.');
+      } else {
+        setState('Verbunden (Testmodus)', 'on', 'Älteres Bosch-Protokoll. Bitte: 1. am GLM messen, 2. „Test: Übertragung einschalten“ tippen und erneut messen, 3. „Test: Messung auslösen“ tippen. Danach das Protokoll kopieren und an Claude schicken, zusammen mit den Werten auf dem Display.');
+      }
       wakeLock();
     } catch (e) {
       const name = e && e.name, text = e && e.message ? e.message : String(e);
@@ -325,6 +369,8 @@ footer { color: var(--muted); font-size: 13px; text-align: center; }
   }
   $('connect').addEventListener('click', () => connect(false));
   $('connect-all').addEventListener('click', () => connect(true));
+  $('t-sync').addEventListener('click', () => writeTo(wchr, SYNC));
+  $('t-trig').addEventListener('click', () => writeTo(wchr, TRIGGER));
   $('disconnect').addEventListener('click', () => { if (device && device.gatt.connected) device.gatt.disconnect(); });
   document.addEventListener('visibilitychange', () => { if (chr && document.visibilityState === 'visible') wakeLock(); });
 
