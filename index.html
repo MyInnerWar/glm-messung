@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0E6B66">
+<title>GLM-Messung</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap">
+<style>
+/* Mobile-first: Verbindung oben, große Anzeige des letzten Werts, darunter die Liste der Teilflächen. */
+:root {
+  --bg: #F1F5F5; --surface: #FFFFFF; --ink: #16242A; --muted: #52646B; --line: #C9D4D7;
+  --accent: #0E6B66; --on-accent: #FFFFFF; --ok: #2E7D32; --warn: #B26A00; --danger: #B3261E;
+  --font-display: "Space Grotesk", "Inter", system-ui, sans-serif;
+  --font-body: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0F191C; --surface: #172428; --ink: #E6EEEF; --muted: #9DB0B5; --line: #2D3F44;
+    --accent: #5CC8BF; --on-accent: #06211F; --ok: #7BC47F; --warn: #F2B24C; --danger: #FF8A80; color-scheme: dark;
+  }
+}
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+  margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 var(--font-body);
+  padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+}
+main { max-width: 560px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+h1 { margin: 0; font: 600 26px/1.15 var(--font-display); }
+h2 { margin: 0; font: 600 17px/1.3 var(--font-display); }
+.sub { margin: 2px 0 0; color: var(--muted); font-size: 14px; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 12px; }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+.grow { flex: 1 1 auto; min-width: 0; }
+button {
+  font: 500 16px/1 var(--font-body); min-height: 44px; padding: 0 16px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: var(--surface); color: var(--ink);
+}
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+button.danger { color: var(--danger); }
+button:disabled { opacity: 0.5; cursor: not-allowed; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+input[type="text"] {
+  font: inherit; font-size: 16px; color: var(--ink); background: var(--surface); border: 1px solid var(--line);
+  border-radius: 8px; height: 44px; padding: 0 12px; min-width: 0; width: 100%;
+}
+.status { display: flex; align-items: center; gap: 10px; font-weight: 500; }
+.dot { width: 12px; height: 12px; border-radius: 50%; background: var(--line); flex: none; }
+.dot.on { background: var(--ok); }
+.dot.wait { background: var(--warn); }
+.msg { margin: 0; font-size: 14px; color: var(--muted); }
+.msg.err { color: var(--danger); }
+.readout { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 18px 8px; text-align: center; }
+.readout .label { font-size: 14px; color: var(--muted); }
+.readout .val { font: 600 54px/1.05 var(--font-display); font-variant-numeric: tabular-nums; }
+.readout .val small { font-size: 26px; font-weight: 500; color: var(--muted); }
+.readout.flash .val { color: var(--accent); }
+.toggle { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
+.toggle input { width: 22px; height: 22px; accent-color: var(--accent); }
+ol.list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; border-top: 1px solid var(--line); }
+ol.list li { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto 44px; gap: 8px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+ol.list .n { color: var(--muted); font-size: 14px; }
+ol.list .dims { font-weight: 500; }
+ol.list .area { font-size: 14px; color: var(--muted); text-align: right; white-space: nowrap; }
+ol.list li.minus .area { color: var(--danger); }
+ol.list li.open .dims { color: var(--muted); }
+.tag { display: inline-block; font-size: 12px; padding: 1px 7px; border-radius: 10px; border: 1px solid var(--danger); color: var(--danger); margin-left: 6px; vertical-align: 1px; }
+.icon { width: 44px; padding: 0; display: flex; align-items: center; justify-content: center; border-color: transparent; background: transparent; color: var(--muted); }
+.icon svg { pointer-events: none; }
+.sum { display: flex; justify-content: space-between; font-weight: 600; font-variant-numeric: tabular-nums; }
+details { border: 1px solid var(--line); border-radius: 10px; background: var(--surface); padding: 12px 14px; }
+summary { cursor: pointer; font-weight: 500; min-height: 28px; }
+details > :not(summary) { margin-top: 10px; }
+.log { font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted); max-height: 220px; overflow: auto; margin: 0; }
+.steps { margin: 0; padding-left: 20px; font-size: 14px; color: var(--muted); }
+.steps li + li { margin-top: 4px; }
+footer { color: var(--muted); font-size: 13px; text-align: center; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>GLM-Messung</h1>
+    <p class="sub">Messwerte vom Bosch GLM 50 C für das Aufmaß im Reinigungsplaner</p>
+  </header>
+
+  <section class="card" aria-label="Verbindung">
+    <div class="status"><span class="dot" id="dot"></span><span id="state" role="status" aria-live="polite">Nicht verbunden</span></div>
+    <div class="row">
+      <button class="primary" id="connect" type="button">GLM verbinden</button>
+      <button id="disconnect" type="button" hidden>Trennen</button>
+    </div>
+    <p class="msg" id="conn-msg">Bluetooth am GLM einschalten, dann hier verbinden. Jede Messung am Gerät erscheint automatisch unten.</p>
+  </section>
+
+  <section class="card" aria-label="Letzter Messwert">
+    <div class="readout" id="readout">
+      <span class="label" id="next">Nächster Wert: Länge von Teilfläche 1</span>
+      <span class="val" id="last">–</span>
+    </div>
+    <label class="toggle"><input type="checkbox" id="minus"> Diese Teilfläche ist ein Abzug (Nische, Säule)</label>
+    <div class="row">
+      <input type="text" id="manual" inputmode="decimal" placeholder="Wert von Hand, z. B. 4,25" aria-label="Messwert von Hand in Metern" class="grow" autocomplete="off">
+      <button id="manual-add" type="button">Hinzufügen</button>
+    </div>
+  </section>
+
+  <section class="card" aria-label="Teilflächen">
+    <div class="row"><h2 class="grow">Teilflächen</h2><button id="undo" type="button">Letzten Wert löschen</button></div>
+    <ol class="list" id="list"></ol>
+    <p class="msg" id="empty">Noch keine Messwerte. Je zwei Werte ergeben eine Teilfläche: zuerst Länge, dann Breite.</p>
+    <div class="sum" id="sum" hidden><span>Raumfläche</span><span id="sum-val"></span></div>
+    <div class="row">
+      <button class="primary grow" id="copy" type="button">Für den Planer kopieren</button>
+      <button class="danger" id="clear" type="button">Liste leeren</button>
+    </div>
+    <p class="msg" id="copy-msg" role="status" aria-live="polite"></p>
+    <div class="row" id="confirm" hidden>
+      <span class="grow">Alle Messwerte löschen?</span>
+      <button class="danger" id="clear-yes" type="button">Löschen</button>
+      <button id="clear-no" type="button">Abbrechen</button>
+    </div>
+  </section>
+
+  <details>
+    <summary>So kommen die Werte in den Planer</summary>
+    <ol class="steps">
+      <li>Raum messen: je Teilfläche zuerst Länge, dann Breite.</li>
+      <li>„Für den Planer kopieren“ tippen.</li>
+      <li>Im Reinigungsplaner den Raum öffnen, unter Fläche „Messwerte einfügen“ aufklappen, einfügen und „Als Teilflächen übernehmen“ tippen.</li>
+      <li>Hier „Liste leeren“ und mit dem nächsten Raum weitermachen.</li>
+    </ol>
+  </details>
+
+  <details>
+    <summary>Korrektur und Einstellungen</summary>
+    <label for="corr" class="msg">Korrektur je Messwert in Millimetern (z. B. 105 oder -105), falls der übertragene Wert vom Display abweicht</label>
+    <input type="text" id="corr" inputmode="numeric" placeholder="0" autocomplete="off">
+    <label class="toggle"><input type="checkbox" id="dedupe" checked> Gleichen Wert innerhalb von 2 Sekunden nur einmal übernehmen</label>
+  </details>
+
+  <details>
+    <summary>Protokoll der Bluetooth-Daten</summary>
+    <p class="msg">Hilft beim Einstellen der Korrektur: Display-Wert und Zeile hier vergleichen.</p>
+    <pre class="log" id="log">Noch keine Daten.</pre>
+    <button id="log-copy" type="button">Protokoll kopieren</button>
+  </details>
+
+  <footer>Inoffizielle Anbindung, nicht von Bosch. Werte vor der Übernahme mit dem Display vergleichen.</footer>
+</main>
+
+<script>
+{
+  const SVC = '02a6c0d0-0451-4000-b000-fb3210111989';
+  const CHR = '02a6c0d1-0451-4000-b000-fb3210111989';
+  const SYNC = new Uint8Array([0xC0, 0x55, 0x02, 0x01, 0x00, 0x1A]);
+  const KEY = 'glm-messung-v1';
+  const $ = (id) => document.getElementById(id);
+  const fmt3 = (n) => n.toLocaleString('de-DE', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+  const fmt2 = (n) => n.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const X = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+
+  let st = { values: [], corr: 0, dedupe: true };
+  try { const raw = JSON.parse(localStorage.getItem(KEY) || 'null'); if (raw && Array.isArray(raw.values)) st = Object.assign(st, raw); } catch (e) {}
+  st.values = st.values.filter((v) => v && typeof v.v === 'number' && isFinite(v.v));
+  function save() { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (e) {} }
+
+  let device = null, chr = null, wake = null, lastAccepted = { v: null, t: 0 }, logLines = [];
+
+  /* ---------- Darstellung ---------- */
+  function pairs() {
+    const out = [];
+    for (let i = 0; i < st.values.length; i += 2) {
+      const a = st.values[i], b = st.values[i + 1];
+      out.push({ i: i, l: a.v, b: b ? b.v : null, minus: !!a.minus });
+    }
+    return out;
+  }
+  function render() {
+    const ps = pairs(), list = $('list');
+    let sum = 0;
+    list.textContent = '';
+    ps.forEach((p, n) => {
+      const li = document.createElement('li'), num = document.createElement('span'), dims = document.createElement('span');
+      const area = document.createElement('span'), del = document.createElement('button');
+      li.className = (p.minus ? 'minus' : '') + (p.b === null ? ' open' : '');
+      num.className = 'n'; num.textContent = (n + 1) + '.';
+      dims.className = 'dims'; dims.textContent = fmt3(p.l) + ' × ' + (p.b === null ? '…' : fmt3(p.b));
+      if (p.minus) { const t = document.createElement('span'); t.className = 'tag'; t.textContent = 'Abzug'; dims.appendChild(t); }
+      area.className = 'area';
+      if (p.b !== null) { const a = p.l * p.b; sum += p.minus ? -a : a; area.textContent = (p.minus ? '− ' : '') + fmt2(a) + ' m²'; }
+      del.type = 'button'; del.className = 'icon'; del.innerHTML = X;
+      del.setAttribute('aria-label', 'Teilfläche ' + (n + 1) + ' löschen');
+      del.addEventListener('click', () => { st.values.splice(p.i, 2); save(); render(); });
+      li.append(num, dims, area, del);
+      list.appendChild(li);
+    });
+    $('empty').hidden = ps.length > 0;
+    $('sum').hidden = !ps.some((p) => p.b !== null);
+    $('sum-val').textContent = fmt2(sum) + ' m²';
+    const open = st.values.length % 2 === 1, nextNo = Math.floor(st.values.length / 2) + 1;
+    $('next').textContent = 'Nächster Wert: ' + (open ? 'Breite' : 'Länge') + ' von Teilfläche ' + nextNo;
+    const cur = open ? st.values[st.values.length - 1] : null;
+    $('minus').checked = cur ? !!cur.minus : !!st.pendingMinus;
+    $('undo').disabled = !st.values.length;
+    $('copy').disabled = st.values.length < 2;
+    $('clear').disabled = !st.values.length;
+  }
+  function showLast(v) {
+    const el = $('last');
+    el.innerHTML = '';
+    el.append(fmt3(v));
+    const s = document.createElement('small'); s.textContent = ' m'; el.appendChild(s);
+    const r = $('readout'); r.classList.add('flash'); setTimeout(() => r.classList.remove('flash'), 600);
+    if (navigator.vibrate) { try { navigator.vibrate(40); } catch (e) {} }
+  }
+  function addValue(v, src) {
+    v = Math.round((v + (st.corr || 0) / 1000) * 10000) / 10000;
+    if (!(v > 0 && v < 300)) return;
+    const open = st.values.length % 2 === 1;
+    const minus = open ? !!st.values[st.values.length - 1].minus : !!st.pendingMinus;
+    st.values.push({ v: v, src: src, minus: minus, t: Date.now() });
+    if (open) st.pendingMinus = false;
+    save(); showLast(v); render();
+  }
+
+  /* ---------- Bluetooth ---------- */
+  function setState(text, kind, msg, isErr) {
+    $('state').textContent = text;
+    $('dot').className = 'dot' + (kind ? ' ' + kind : '');
+    if (msg !== undefined) { $('conn-msg').textContent = msg; $('conn-msg').classList.toggle('err', !!isErr); }
+    const on = kind === 'on';
+    $('connect').hidden = on; $('disconnect').hidden = !on;
+    $('connect').textContent = device ? 'Erneut verbinden' : 'GLM verbinden';
+  }
+  function hex(u8) { return Array.from(u8, (b) => b.toString(16).padStart(2, '0').toUpperCase()).join(' '); }
+  function log(line) {
+    const t = new Date().toLocaleTimeString('de-DE');
+    logLines.unshift(t + '  ' + line);
+    logLines = logLines.slice(0, 40);
+    $('log').textContent = logLines.join('\n');
+  }
+  function onData(ev) {
+    const dv = ev.target.value, u8 = new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength);
+    let note = '';
+    if (u8.length >= 11 && u8[0] === 0xC0 && u8[1] === 0x55 && u8[2] === 0x10) {
+      const m = dv.getFloat32(7, true);
+      note = ' → ' + (isFinite(m) ? fmt3(m) + ' m' : 'kein Wert');
+      if (isFinite(m) && m > 0) {
+        const now = Date.now(), r = Math.round(m * 10000);
+        if (st.dedupe && lastAccepted.v === r && now - lastAccepted.t < 2000) note += ' (doppelt, ignoriert)';
+        else { lastAccepted = { v: r, t: now }; addValue(m, 'glm'); }
+      }
+    }
+    log(hex(u8) + note);
+  }
+  async function wakeLock() {
+    try { if ('wakeLock' in navigator && document.visibilityState === 'visible') wake = await navigator.wakeLock.request('screen'); } catch (e) {}
+  }
+  async function connect() {
+    if (!navigator.bluetooth) {
+      setState('Nicht verfügbar', '', 'Dieser Browser kann kein Bluetooth. Öffne die Seite in Chrome auf Android und achte darauf, dass Bluetooth und Standort eingeschaltet sind.', true);
+      return;
+    }
+    try {
+      if (!device) {
+        device = await navigator.bluetooth.requestDevice({ filters: [{ services: [SVC] }, { namePrefix: 'GLM' }], optionalServices: [SVC] });
+        device.addEventListener('gattserverdisconnected', () => {
+          chr = null;
+          setState('Verbindung getrennt', '', 'Das GLM ist ausgeschaltet oder außer Reichweite. Gerät einschalten und erneut verbinden.');
+        });
+      }
+      setState('Verbinde mit ' + (device.name || 'GLM') + ' …', 'wait', '');
+      const server = await device.gatt.connect();
+      const svc = await server.getPrimaryService(SVC);
+      chr = await svc.getCharacteristic(CHR);
+      chr.addEventListener('characteristicvaluechanged', onData);
+      await chr.startNotifications();
+      if (chr.properties.writeWithoutResponse && chr.writeValueWithoutResponse) await chr.writeValueWithoutResponse(SYNC);
+      else await chr.writeValue(SYNC);
+      log('Verbunden, Übertragung eingeschaltet: ' + hex(SYNC));
+      setState('Verbunden mit ' + (device.name || 'GLM'), 'on', 'Messen am Gerät: Jeder Wert erscheint hier automatisch.');
+      wakeLock();
+    } catch (e) {
+      const name = e && e.name;
+      if (name === 'NotFoundError') setState('Nicht verbunden', '', 'Kein Gerät ausgewählt. Bluetooth am GLM einschalten und erneut versuchen.');
+      else setState('Verbindung fehlgeschlagen', '', 'Verbindung fehlgeschlagen (' + (e && e.message ? e.message : name || 'unbekannt') + '). GLM aus- und einschalten und erneut versuchen.', true);
+      log('Fehler: ' + (e && e.message ? e.message : String(e)));
+    }
+  }
+  $('connect').addEventListener('click', connect);
+  $('disconnect').addEventListener('click', () => { if (device && device.gatt.connected) device.gatt.disconnect(); });
+  document.addEventListener('visibilitychange', () => { if (chr && document.visibilityState === 'visible') wakeLock(); });
+
+  /* ---------- Bedienung ---------- */
+  $('minus').addEventListener('change', () => {
+    const on = $('minus').checked;
+    if (st.values.length % 2 === 1) st.values[st.values.length - 1].minus = on; else st.pendingMinus = on;
+    save(); render();
+  });
+  function parse(t) {
+    t = String(t || '').trim().replace(/\s|m$/g, '');
+    if (t.indexOf(',') >= 0) t = t.replace(/\./g, '').replace(',', '.');
+    return /^\d+(\.\d+)?$/.test(t) ? Number(t) : NaN;
+  }
+  function manual() {
+    const v = parse($('manual').value);
+    if (!(v > 0 && v < 300)) { $('copy-msg').textContent = 'Wert von Hand in Metern eingeben, z. B. 4,25.'; $('manual').focus(); return; }
+    const c = st.corr; st.corr = 0; addValue(v, 'hand'); st.corr = c; save();
+    $('manual').value = ''; $('copy-msg').textContent = '';
+  }
+  $('manual-add').addEventListener('click', manual);
+  $('manual').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); manual(); } });
+  $('undo').addEventListener('click', () => { st.values.pop(); save(); render(); });
+  $('clear').addEventListener('click', () => { $('confirm').hidden = false; $('clear-yes').focus(); });
+  $('clear-no').addEventListener('click', () => { $('confirm').hidden = true; });
+  $('clear-yes').addEventListener('click', () => {
+    st.values = []; st.pendingMinus = false; save(); render();
+    $('confirm').hidden = true; $('last').textContent = '–'; $('copy-msg').textContent = 'Liste geleert.';
+  });
+  async function copyText(text, okMsg) {
+    try { await navigator.clipboard.writeText(text); $('copy-msg').textContent = okMsg; }
+    catch (e) {
+      const ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select();
+      let ok = false; try { ok = document.execCommand('copy'); } catch (e2) {}
+      ta.remove();
+      $('copy-msg').textContent = ok ? okMsg : 'Kopieren nicht möglich. Bitte die Werte von Hand übertragen.';
+    }
+  }
+  $('copy').addEventListener('click', () => {
+    const full = pairs().filter((p) => p.b !== null);
+    const text = full.map((p) => (p.minus ? 'Abzug ' : '') + fmt3(p.l) + ' × ' + fmt3(p.b)).join('\n');
+    const open = st.values.length % 2 === 1;
+    copyText(text, full.length + (full.length === 1 ? ' Teilfläche' : ' Teilflächen') + ' kopiert. Jetzt im Planer unter „Messwerte einfügen“ einfügen.' +
+      (open ? ' Der letzte Wert ohne Breite wurde nicht kopiert.' : ''));
+  });
+  $('log-copy').addEventListener('click', () => copyText(logLines.join('\n') || 'leer', 'Protokoll kopiert.'));
+  $('corr').value = st.corr ? String(st.corr) : '';
+  $('corr').addEventListener('input', () => {
+    const v = Number(String($('corr').value).replace(',', '.').trim() || 0);
+    if (isFinite(v) && Math.abs(v) <= 1000) { st.corr = v; save(); $('corr').style.borderColor = ''; }
+    else $('corr').style.borderColor = 'var(--danger)';
+  });
+  $('dedupe').checked = st.dedupe !== false;
+  $('dedupe').addEventListener('change', () => { st.dedupe = $('dedupe').checked; save(); });
+
+  if (!navigator.bluetooth) {
+    $('conn-msg').textContent = 'Dieser Browser kann kein Bluetooth. Öffne die Seite in Chrome auf Android. Werte von Hand eingeben geht trotzdem.';
+    $('conn-msg').classList.add('err');
+  }
+  if (st.values.length) showLast(st.values[st.values.length - 1].v);
+  render();
+
+}
+</script>
+</body>
+</html>
